@@ -32,7 +32,8 @@ private:
         Kong,
         Ting,
         Pass,
-        Restart
+        Restart,
+        ToggleSummary
     };
 
     struct ActionButton
@@ -64,6 +65,8 @@ private:
     int pendingNextPlayer{-1};
     bool humanTurnPrepared{false};
     std::optional<ScoreBreakdown> lastBreakdown;
+    std::vector<std::string> lastSummaryLines;
+    bool roundSummaryVisible{false};
     std::deque<int> pendingClaimQueue;
     std::vector<ChiOption> humanChiOptions;
 
@@ -279,8 +282,7 @@ private:
                                   return static_cast<int>(A.suit) < static_cast<int>(B.suit);
                               if (A.rank != B.rank)
                                   return A.rank < B.rank;
-                              return A.id < B.id;
-                          });
+                              return A.id < B.id; });
                 opt.tiles = meld;
                 out.push_back(opt);
             }
@@ -291,8 +293,7 @@ private:
                           return static_cast<int>(lhs.tiles[0].suit) < static_cast<int>(rhs.tiles[0].suit);
                       if (lhs.tiles[0].rank != rhs.tiles[0].rank)
                           return lhs.tiles[0].rank < rhs.tiles[0].rank;
-                      return lhs.tiles[1].rank < rhs.tiles[1].rank;
-                  });
+                      return lhs.tiles[1].rank < rhs.tiles[1].rank; });
         return out;
     }
     std::string format_chi_option(const ChiOption &opt) const
@@ -467,8 +468,7 @@ private:
                           return static_cast<int>(A.suit) < static_cast<int>(B.suit);
                       if (A.rank != B.rank)
                           return A.rank < B.rank;
-                      return A.id < B.id;
-                  });
+                      return A.id < B.id; });
         Meld meld;
         meld.type = MeldType::Chow;
         meld.tiles.assign(meldTiles.begin(), meldTiles.end());
@@ -711,8 +711,7 @@ private:
                           return static_cast<int>(A.suit) < static_cast<int>(B.suit);
                       if (A.rank != B.rank)
                           return A.rank < B.rank;
-                      return A.id < B.id;
-                  });
+                      return A.id < B.id; });
         Meld meld;
         meld.type = MeldType::Chow;
         meld.tiles.assign(meldTiles.begin(), meldTiles.end());
@@ -924,6 +923,9 @@ private:
             case HumanAction::Pass:
                 finish_reaction_pass();
                 break;
+            case HumanAction::ToggleSummary:
+            case HumanAction::Restart:
+                break;
             default:
                 break;
             }
@@ -957,6 +959,9 @@ private:
             break;
         case HumanAction::Ting:
             attempt_declare_ting();
+            break;
+        case HumanAction::ToggleSummary:
+        case HumanAction::Restart:
             break;
         default:
             break;
@@ -1061,6 +1066,37 @@ private:
         }
         return lines;
     }
+    std::string round_over_message() const
+    {
+        return std::string("本局结束，按 R 重开；按 N ") +
+               (roundSummaryVisible ? "隐藏" : "显示") + "积分板。";
+    }
+    void update_round_over_actions()
+    {
+        std::string toggleLabel = roundSummaryVisible ? "[N] 隐藏积分板" : "[N] 显示积分板";
+        set_action_buttons({ActionButton{HumanAction::Restart, 'r', "[R] 重新开始"},
+                            ActionButton{HumanAction::ToggleSummary, 'n', toggleLabel}});
+    }
+    void refresh_round_over_view()
+    {
+        if (roundSummaryVisible)
+            renderer->draw_summary_block(lastSummaryLines);
+        else
+        {
+            renderer->draw_summary_block({});
+            renderer->draw_discardArea(st);
+        }
+        message = round_over_message();
+        renderer->draw_message_line(message);
+        update_round_over_actions();
+    }
+    void toggle_round_summary()
+    {
+        if (humanPhase != HumanPhase::RoundOver)
+            return;
+        roundSummaryVisible = !roundSummaryVisible;
+        refresh_round_over_view();
+    }
     void finalize_round()
     {
         if (!st.ended || humanPhase == HumanPhase::RoundOver)
@@ -1086,12 +1122,9 @@ private:
         renderer->draw_left_player(ps[1]);
         renderer->draw_top_player(ps[2]);
         renderer->draw_right_player(ps[3]);
-        renderer->draw_discardArea(st);
-        auto summary = compose_summary_lines(lastBreakdown);
-        renderer->draw_summary_block(summary);
-        renderer->draw_message_line("本局结束，按 R 重开。");
-        renderer->end_draw();
-        set_action_buttons({ActionButton{HumanAction::Restart, 'r', "[R] 重新开始"}});
+        lastSummaryLines = compose_summary_lines(lastBreakdown);
+        roundSummaryVisible = true;
+        refresh_round_over_view();
         humanPhase = HumanPhase::RoundOver;
         humanTurnPrepared = false;
         pendingClaimTile.reset();
@@ -1114,6 +1147,8 @@ private:
         has_message = false;
         message.clear();
         lastBreakdown.reset();
+        lastSummaryLines.clear();
+        roundSummaryVisible = false;
         clear_action_buttons();
         deal(ps, st);
         update_dealer(nextDealer);
@@ -1205,11 +1240,19 @@ public:
 
     void input(const char c)
     {
+        if (renderer->can_draw == false)
+            return;
         if (humanPhase == HumanPhase::RoundOver)
         {
             auto it = keyToAction.find(c);
-            if (it != keyToAction.end() && it->second.first == HumanAction::Restart)
-                restart_round();
+            if (it != keyToAction.end())
+            {
+                auto [action, param] = it->second;
+                if (action == HumanAction::Restart)
+                    restart_round();
+                else if (action == HumanAction::ToggleSummary)
+                    toggle_round_summary();
+            }
             return;
         }
         if (humanPhase == HumanPhase::Reaction)
@@ -1260,9 +1303,29 @@ public:
     void resize()
     {
         renderer->resize();
+        // 如果终端太小，提前返回，不执行后续绘制
+        if (!renderer->can_draw)
+        {
+            return;
+        }
         renderer->clear();
         renderer->draw_all(ps, st);
         renderer->draw_bottom_player_tile_selection(ps[0], selected_tile_idx);
+        if (humanPhase == HumanPhase::RoundOver)
+        {
+            refresh_round_over_view();
+            return;
+        }
+        if (!actionButtons.empty())
+        {
+            std::vector<std::string> labels;
+            labels.reserve(actionButtons.size());
+            for (const auto &btn : actionButtons)
+                labels.push_back(btn.label);
+            renderer->draw_action_bar(labels);
+        }
+        renderer->draw_message_line(message);
+        renderer->end_draw();
     }
 
     void ai_turn()

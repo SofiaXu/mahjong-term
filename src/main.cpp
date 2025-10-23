@@ -4,6 +4,7 @@
 #include <csignal>
 #include <cstring>
 #include <fcntl.h>
+#include <errno.h>
 #include <iostream>
 #include <string>
 #include <sys/ioctl.h>
@@ -13,26 +14,6 @@
 #include "game.hpp"
 static std::atomic<bool> g_running{true};
 static std::atomic<bool> g_needs_redraw{false};
-
-// void disableRawMode()
-// {
-//     tcsetattr(STDIN_FILENO, TCSAFLUSH, &orig_termios);
-//     // leave alternate screen
-//     std::cout << "\x1b[?1049l" << std::flush;
-// }
-
-// void enableRawMode()
-// {
-//     tcgetattr(STDIN_FILENO, &orig_termios);
-//     atexit(disableRawMode);
-//     struct termios raw = orig_termios;
-//     raw.c_lflag &= ~(ECHO | ICANON | ISIG);
-//     raw.c_cc[VMIN] = 0;
-//     raw.c_cc[VTIME] = 1; // 0.1s
-//     tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw);
-//     // use alternate screen
-//     std::cout << "\x1b[?1049h" << std::flush;
-// }
 
 void sigintHandler(int)
 {
@@ -53,15 +34,23 @@ int main()
 
     g_needs_redraw = true;
     game->start();
+
+    // 将 STDIN 设置为非阻塞，记录原始标志以便退出时恢复
+    int orig_flags = fcntl(STDIN_FILENO, F_GETFL, 0);
+    if (orig_flags != -1)
+    {
+        (void)fcntl(STDIN_FILENO, F_SETFL, orig_flags | O_NONBLOCK);
+    }
+
     while (g_running)
     {
         if (g_needs_redraw)
         {
             game->resize();
             g_needs_redraw = false;
+            continue;
         }
 
-        // read keys non-blocking
         char c;
         ssize_t n = read(STDIN_FILENO, &c, 1);
         if (n > 0)
@@ -75,6 +64,29 @@ int main()
             }
             game->input(c);
         }
+        else
+        {
+            if (n == -1)
+            {
+                if (errno == EINTR)
+                {
+                    // 被信号中断，重试循环
+                    continue;
+                }
+                if (errno != EAGAIN && errno != EWOULDBLOCK)
+                {
+                    // 其他错误：避免紧密自旋，稍作休眠
+                }
+            }
+            // 无输入时短暂休眠，避免占用 100% CPU
+            usleep(1000); // ~1ms
+        }
+    }
+
+    // 恢复 STDIN 原阻塞标志
+    if (orig_flags != -1)
+    {
+        (void)fcntl(STDIN_FILENO, F_SETFL, orig_flags);
     }
     return 0;
 }
