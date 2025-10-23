@@ -1,0 +1,59 @@
+# CMake build artifacts
+# Ignore build directories (common patterns)
+build/
+build-*/
+cmake-build-*/
+
+# Ninja / Make build files (in case you configure in source)
+build.ninja
+rules.ninja
+.ninja_deps
+.ninja_log
+Makefile
+
+# CMake generated files (in or beside the source tree)
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+CTestTestfile.cmake
+CPackConfig.cmake
+CPackSourceConfig.cmake
+install_manifest.txt
+
+# Test and CTest output
+Testing/
+
+# Compilation database / flags (generated)
+compile_commands.json
+compile_flags.txt
+
+# Binaries and libraries
+*.a
+*.la
+*.lo
+*.o
+*.obj
+*.so
+*.dylib
+*.dll
+*.lib
+
+# Executables and general outputs
+*.exe
+*.out
+*.app
+*.i*86
+*.x86_64
+*.hex
+
+# Archives/packages
+*.tar
+*.tar.*
+*.zip
+*.7z
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+*.cache
